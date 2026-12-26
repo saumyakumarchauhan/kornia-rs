@@ -1,0 +1,1 @@
+With the `cuda` feature, `kornia_imgproc::flip::horizontal_flip` flips a pair of device images on the GPU for `u8` with 1, 3 or 4 channels, byte-identical to the CPU path. Any other device pair, which used to panic, now returns an error.

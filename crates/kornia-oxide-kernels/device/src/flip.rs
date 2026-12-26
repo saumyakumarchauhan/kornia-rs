@@ -8,8 +8,7 @@ use cuda_device::{kernel, thread};
 ///
 /// Whole words are used when both pointers and every row start are 4-byte
 /// aligned (always for `C == 4`, else when `width` is a multiple of 4).
-/// Otherwise, and for the last partial group of a `C == 4` row, pixels are
-/// copied byte by byte.
+/// Otherwise pixels are copied byte by byte.
 ///
 /// # Safety
 ///
@@ -62,20 +61,23 @@ unsafe fn horizontal_flip_u8<const C: usize>(
             // SAFETY: four words, by the bounds above.
             let (w0, w1, w2, w3) = unsafe { (*s, *s.add(1), *s.add(2), *s.add(3)) };
             // SAFETY: four words, by the bounds above.
+            unsafe { (*d, *d.add(1), *d.add(2), *d.add(3)) = (w3, w2, w1, w0) };
+        }
+    } else if words {
+        // The last partial group of a row: only `C == 4`, one word per pixel.
+        for i in x..width {
+            // SAFETY: `i < width`, so pixel `i` and its mirror are inside row
+            // `y`; with `words` both are aligned words.
             unsafe {
-                *d = w3;
-                *d.add(1) = w2;
-                *d.add(2) = w1;
-                *d.add(3) = w0;
+                let w = *(src as *const u32).add(row + (width - 1 - i) as usize);
+                *(dst as *mut u32).add(row + i as usize) = w;
             }
         }
     } else {
-        // The last partial group of a row, or, without words, pixels one block
-        // stride apart so a block's threads touch consecutive pixels (as in
-        // `apply_colormap_u8`).
-        let (first, stride) = if words { (x, 1) } else { (block * 4 + t, dim) };
+        // Pixels one block stride apart, so a block's threads touch
+        // consecutive pixels (as in `apply_colormap_u8`).
         for k in 0..4 {
-            let i = first + k * stride;
+            let i = block * 4 + t + k * dim;
             if i >= width {
                 return;
             }
@@ -111,8 +113,8 @@ unsafe fn horizontal_flip_u8<const C: usize>(
 ///
 /// # Safety
 ///
-/// As [`horizontal_flip_u8`] with `C == 1`; `launch_horizontal_flip_u8` checks
-/// the lengths and sizes the grid.
+/// As [`horizontal_flip_u8`]; `launch_horizontal_flip_u8` checks the lengths
+/// and sizes the grid.
 #[kernel]
 pub unsafe fn horizontal_flip_u8_c1(src: *const u8, dst: *mut u8, width: u32, height: u32) {
     // SAFETY: the caller upholds this kernel's contract, which is the helper's.

@@ -36,6 +36,7 @@ use kornia_imgproc::{
     },
     flip::horizontal_flip,
 };
+use kornia_oxide_kernels::ENTRIES;
 use kornia_tensor::Tensor;
 
 const WARMUP: u32 = 50;
@@ -403,6 +404,11 @@ fn main() {
     println!("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
 
     for case in CASES {
+        // `horizontal_flip` has no NVRTC kernel on a base older than its entry,
+        // and a device image would panic in the CPU path.
+        if case.op.starts_with("horizontal_flip") && !ENTRIES.contains(&case.op) {
+            continue;
+        }
         let (w, h) = case.size;
         let size = ImageSize {
             width: w,

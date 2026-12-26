@@ -154,6 +154,15 @@ fn horizontal_flip_u8_misaligned() {
     }
 }
 
+/// Heights around the 65535-block grid limit of 4-row blocks, and the maximum.
+#[test]
+fn horizontal_flip_u8_tall_images() {
+    for height in [65_535 * 4, 65_535 * 4 + 1, 524_281, 65_535 * 32] {
+        check_launch::<1>((3, height), (0, 0), FlipKernel::Auto);
+        check_launch::<4>((1, height), (0, 0), FlipKernel::Nvrtc);
+    }
+}
+
 /// `Auto` picks the cuda-oxide kernel wherever it can load.
 #[test]
 fn horizontal_flip_u8_kernel_selection() {
@@ -181,10 +190,8 @@ fn horizontal_flip_u8_launcher_rejects_bad_sizes() {
     assert!(launch((4, 1), 3).is_err(), "short dst");
     assert!(launch((13, 1), 1).is_err(), "short src");
     assert!(launch((u32::MAX, 1), 1).is_err(), "index range");
-    assert!(
-        launch((i32::MAX as u32, i32::MAX as u32), 4).is_err(),
-        "huge"
-    );
+    assert!(launch((1, 65_535 * 32 + 1), 1).is_err(), "grid rows");
+    assert!(launch((i32::MAX as u32, 2_097_120), 4).is_err(), "huge");
     assert!(launch((2, 1), 2).is_err(), "channels");
     assert!(launch((0, 5), 3).is_ok() && launch((5, 0), 3).is_ok());
     let out: Vec<u8> = stream.clone_dtoh(&dst).unwrap();

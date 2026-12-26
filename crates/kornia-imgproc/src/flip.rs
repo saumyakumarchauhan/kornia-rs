@@ -18,8 +18,8 @@ use crate::parallel::{par_row_chunks, par_row_chunks_mut};
 /// # Errors
 ///
 /// Returns an error if the sizes of `src` and `dst` do not match, if only one
-/// of them is on a device, or if there is no GPU kernel for the element type or
-/// channel count of a device pair.
+/// of them is on a device, or if a device pair has an element type or channel
+/// count without a GPU kernel, or more than 2,097,120 rows.
 ///
 /// # Example
 ///
