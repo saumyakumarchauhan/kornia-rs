@@ -17,6 +17,7 @@ use super::dispatch::{
     device_slices, dims_u32, is_device, no_gpu_kernel_err, pair_residency, untyped_device_err,
     Residency,
 };
+use crate::depth::cuda_host::MAX_GRID_DIM_Y;
 
 static HORIZONTAL_FLIP_U8_SRC: &str = r#"
 #define HORIZONTAL_FLIP_U8(C)                                                 \
@@ -75,13 +76,10 @@ fn horizontal_flip_u8_kernel(
         .map_err(ImageError::Cuda)
 }
 
-/// Rows per thread block. Four was up to 8% faster than the default eight for
-/// images that fit in the L2 cache; taller images need more, see below.
+/// Fewest rows per block; 3 channels at 1080p took 8% longer with the usual 8.
 const BLOCK_ROWS: u32 = 4;
 /// Most rows per block: 32 threads wide, a block holds at most 1024 threads.
 const MAX_BLOCK_ROWS: u32 = 32;
-/// Most blocks a launch may have in y (`CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_Y`).
-const MAX_GRID_Y: u32 = 65_535;
 
 /// Mirror each row of `src` into `dst` (tightly packed, interleaved). A zero
 /// dimension is a no-op.
@@ -96,7 +94,7 @@ fn launch_horizontal_flip_u8(
     if width == 0 || height == 0 {
         return Ok(());
     }
-    let block_rows = height.div_ceil(MAX_GRID_Y).max(BLOCK_ROWS);
+    let block_rows = height.div_ceil(MAX_GRID_DIM_Y as u32).max(BLOCK_ROWS);
     // The width bound keeps the kernels' 32-bit pixel index from wrapping.
     if width > i32::MAX as u32 || block_rows > MAX_BLOCK_ROWS {
         let msg = format!("horizontal_flip: {width}x{height} is too large for a GPU launch");
@@ -104,8 +102,7 @@ fn launch_horizontal_flip_u8(
     }
     let need = (width as usize * height as usize).checked_mul(channels);
     if need.is_none_or(|n| src.len() < n || dst.len() < n) {
-        let msg =
-            format!("horizontal_flip: src or dst is shorter than {width}x{height}x{channels}");
+        let msg = format!("horizontal_flip: a buffer is shorter than {width}x{height}x{channels}");
         return Err(ImageError::Cuda(msg));
     }
     let (kernel, px_per_thread) = horizontal_flip_u8_kernel(stream, channels, which)?;

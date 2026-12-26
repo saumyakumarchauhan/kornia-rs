@@ -15,7 +15,7 @@ One row per kernel (and arch), plus a short section. Method:
 | `rgb_from_rgba_u8` | sm_87 (Orin), PTX sm_75 | yes | 0.599 | not recorded | 0.70 median (clocks locked) |
 | `rgb_from_bgra_u8` | sm_121 (RTX Spark N1X), PTX sm_75 | yes | 0.219-0.220 | 1.83-1.94 (20 threads) | 1.005 min, 0.992 median (unlocked; 0.571 median at 1080p) |
 | `rgb_from_bgra_u8` | sm_87 (Orin), PTX sm_75 | yes | 0.599-0.600 | not recorded | 0.70 median (clocks locked) |
-| `horizontal_flip_u8_c1`, `_c3`, `_c4` | sm_89 (RTX 4050 Laptop), PTX sm_75 | yes | 0.023, 0.287, 0.382 | 1.99-2.08, 3.63-3.67, 3.61-3.65 (16 threads) | new op, no NVRTC kernel on main |
+| `horizontal_flip_u8_c1`, `_c3`, `_c4` | sm_89 (RTX 4050 Laptop), PTX sm_75 | yes | 0.023, 0.287, 0.385 | 1.99-2.08, 3.63-3.67, 3.61-3.65 (16 threads) | new op, no NVRTC kernel on main |
 
 ## System
 
@@ -343,14 +343,14 @@ thread goes byte by byte over 4 pixels one block stride apart.
 
 Mirrors each row, 4 px/thread on a 2-D grid. Whole words when the buffers and every row start are 4-byte aligned (always for 4 channels, else when the width is a multiple of 4), bytes otherwise. New op with a new 1 px/thread NVRTC fallback.
 
-- **Codegen (`ptxas -v`, `sm_87`):** 22 registers each, 0 bytes stack frame, 0 spills.
+- **Codegen (`ptxas -v`, `sm_87`):** 16, 18 and 22 registers, 0 bytes stack frame, 0 spills.
 - **vs NPP 12.4.1 `nppiMirror_8u_C{1,3,4}R_Ctx`** (RTX 4050 Laptop, driver 581.57, WSL2, 2026-12-26, clocks unlocked; the runner is in the PR description): same buffers, alternating order, equal outputs, event-timed as in this bench. Median of 9 cycle minima, ms, this kernel / NPP (ratio):
 
   | Channels | 1920x1080 | 1918x1080 | 3840x2160 |
   |---|---:|---:|---:|
-  | 1 | 0.0111 / 0.0223 (0.50) | 0.0161 / 0.0210 (0.76) | 0.0225 / 0.0757 (0.30) |
-  | 3 | 0.0123 / 0.0265 (0.46) | 0.0259 / 0.0297 (0.87) | 0.2867 / 0.2781 (1.03) |
-  | 4 | 0.0223 / 0.0219 (1.02) | 0.0263 / 0.0241 (1.09) | 0.3819 / 0.3763 (1.01) |
+  | 1 | 0.0110 / 0.0206 (0.53) | 0.0156 / 0.0210 (0.74) | 0.0228 / 0.0755 (0.30) |
+  | 3 | 0.0123 / 0.0265 (0.47) | 0.0263 / 0.0296 (0.89) | 0.2869 / 0.2782 (1.03) |
+  | 4 | 0.0168 / 0.0219 (0.76) | 0.0186 / 0.0240 (0.78) | 0.3851 / 0.3767 (1.02) |
 
-  At 4K with 3 and 4 channels both move about 170-180 GB/s, the memory's limit. A 4-channel pixel is already one word, so packing pixels gains nothing there; why 1918x1080 is 9% behind is not established.
+  At 4K with 3 and 4 channels both move about 170-180 GB/s, the memory's limit. With 4 channels a thread's 4 pixels are one block stride apart and all loaded before the first store; one load and store at a time took 0.0294 ms at 1920x1080 and 1918x1080.
 - `bench_cuda_oxide` alternates with a 16-thread CPU arm, which moves this laptop's GPU clock (spread up to 116%), so its GPU times are not quoted.

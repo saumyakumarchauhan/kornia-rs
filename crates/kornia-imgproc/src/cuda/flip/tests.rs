@@ -187,12 +187,18 @@ fn horizontal_flip_u8_launcher_rejects_bad_sizes() {
     let mut dst = stream.clone_htod(&[SENTINEL; 11]).unwrap();
     let mut launch =
         |dims, c| launch_horizontal_flip_u8(&stream, &src, &mut dst, dims, c, FlipKernel::Auto);
-    assert!(launch((4, 1), 3).is_err(), "short dst");
-    assert!(launch((13, 1), 1).is_err(), "short src");
-    assert!(launch((u32::MAX, 1), 1).is_err(), "index range");
-    assert!(launch((1, 65_535 * 32 + 1), 1).is_err(), "grid rows");
-    assert!(launch((i32::MAX as u32, 2_097_120), 4).is_err(), "huge");
-    assert!(launch((2, 1), 2).is_err(), "channels");
+    // The message names the check that fired; these buffers are short for all.
+    for (dims, channels, message) in [
+        ((4, 1), 3, "is shorter than"),
+        ((13, 1), 1, "is shorter than"),
+        ((i32::MAX as u32, 2_097_120), 4, "is shorter than"),
+        ((i32::MAX as u32 + 1, 1), 1, "is too large"),
+        ((1, 65_535 * 32 + 1), 1, "is too large"),
+        ((2, 1), 2, "1, 3 or 4 channels"),
+    ] {
+        let err = launch(dims, channels).unwrap_err().to_string();
+        assert!(err.contains(message), "{dims:?}x{channels}: {err}");
+    }
     assert!(launch((0, 5), 3).is_ok() && launch((5, 0), 3).is_ok());
     let out: Vec<u8> = stream.clone_dtoh(&dst).unwrap();
     stream.synchronize().unwrap();

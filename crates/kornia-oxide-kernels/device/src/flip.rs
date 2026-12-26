@@ -7,8 +7,8 @@ use cuda_device::{kernel, thread};
 /// row, read from the mirrored position.
 ///
 /// Whole words are used when both pointers and every row start are 4-byte
-/// aligned (always for `C == 4`, else when `width` is a multiple of 4).
-/// Otherwise pixels are copied byte by byte.
+/// aligned: one per pixel for `C == 4`, else `C` per 4 pixels when `width` is a
+/// multiple of 4. Otherwise pixels are copied byte by byte.
 ///
 /// # Safety
 ///
@@ -32,17 +32,20 @@ unsafe fn horizontal_flip_u8<const C: usize>(
     let row = y as usize * width as usize;
 
     let words = (src as usize | dst as usize) % 4 == 0 && (C == 4 || width % 4 == 0);
-    if words && x + 4 <= width {
-        // SAFETY: `x + 4 <= width`, so the mirrored source pixels
-        // `width - 4 - x..width - x` are inside row `y`. `words` makes the
-        // address 4-byte aligned; the group is `C` words long.
+    if words && C != 4 {
+        if x >= width {
+            return;
+        }
+        // SAFETY: `x` and `width` are multiples of 4, so `x + 4 <= width` and
+        // the mirrored pixels `width - 4 - x..width - x` are inside row `y`.
+        // `words` makes the address 4-byte aligned; the group is `C` words long.
         let s = unsafe { src.add((row + (width - 4 - x) as usize) * C) as *const u32 };
         // SAFETY: as above, for destination pixels `x..x + 4`.
         let d = unsafe { dst.add((row + x as usize) * C) as *mut u32 };
         if C == 1 {
             // SAFETY: one word each, by the bounds above.
             unsafe { *d = (*s).swap_bytes() };
-        } else if C == 3 {
+        } else {
             // SAFETY: three words, by the bounds above.
             let (w0, w1, w2) = unsafe { (*s, *s.add(1), *s.add(2)) };
             // w0 = r0 g0 b0 r1 | w1 = g1 b1 r2 g2 | w2 = b2 r3 g3 b3
@@ -57,25 +60,33 @@ unsafe fn horizontal_flip_u8<const C: usize>(
                 *d.add(1) = (p2 >> 8) | (p1 << 16);
                 *d.add(2) = (p1 >> 16) | (p0 << 8);
             }
-        } else {
-            // SAFETY: four words, by the bounds above.
-            let (w0, w1, w2, w3) = unsafe { (*s, *s.add(1), *s.add(2), *s.add(3)) };
-            // SAFETY: four words, by the bounds above.
-            unsafe { (*d, *d.add(1), *d.add(2), *d.add(3)) = (w3, w2, w1, w0) };
         }
     } else if words {
-        // The last partial group of a row: only `C == 4`, one word per pixel.
-        for i in x..width {
-            // SAFETY: `i < width`, so pixel `i` and its mirror are inside row
-            // `y`; with `words` both are aligned words.
+        // One word per pixel, a thread's pixels one block stride apart, so a
+        // block's threads touch consecutive pixels (as in `apply_colormap_u8`).
+        let (mut i, n) = (block * 4 + t, dim as usize);
+        if i + 3 * dim < width {
+            // All loads before the stores: one pixel at a time took 1.6x as long.
+            // SAFETY: pixels `i + k * dim`, `k < 4`, and their mirrors are
+            // inside row `y`; each is one aligned word.
             unsafe {
-                let w = *(src as *const u32).add(row + (width - 1 - i) as usize);
-                *(dst as *mut u32).add(row + i as usize) = w;
+                let s = (src as *const u32).add(row + (width - 1 - i) as usize);
+                let d = (dst as *mut u32).add(row + i as usize);
+                let (p0, p1, p2, p3) = (*s, *s.sub(n), *s.sub(2 * n), *s.sub(3 * n));
+                (*d, *d.add(n), *d.add(2 * n), *d.add(3 * n)) = (p0, p1, p2, p3);
             }
+            return;
+        }
+        while i < width {
+            // SAFETY: as above, for the one pixel `i < width`.
+            unsafe {
+                let p = *(src as *const u32).add(row + (width - 1 - i) as usize);
+                *(dst as *mut u32).add(row + i as usize) = p;
+            }
+            i += dim;
         }
     } else {
-        // Pixels one block stride apart, so a block's threads touch
-        // consecutive pixels (as in `apply_colormap_u8`).
+        // The same pixels per thread, byte by byte.
         for k in 0..4 {
             let i = block * 4 + t + k * dim;
             if i >= width {
