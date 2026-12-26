@@ -12,9 +12,14 @@ use crate::parallel::{par_row_chunks, par_row_chunks_mut};
 ///
 /// Precondition: the input and output images must have the same size.
 ///
+/// With the `cuda` feature, a pair of device images is flipped on the GPU; it
+/// must be `u8` with 1, 3 or 4 channels.
+///
 /// # Errors
 ///
-/// Returns an error if the sizes of `src` and `dst` do not match.
+/// Returns an error if the sizes of `src` and `dst` do not match, if only one
+/// of them is on a device, or if there is no GPU kernel for the element type or
+/// channel count of a device pair.
 ///
 /// # Example
 ///
@@ -49,6 +54,13 @@ where
             dst.cols(),
             dst.rows(),
         ));
+    }
+
+    // Any device image goes to the GPU arm, also when it has no kernel for `T`
+    // or `C` (a typed error): `as_slice` below must never see one.
+    #[cfg(feature = "cuda")]
+    if crate::cuda::dispatch::is_device(src) || crate::cuda::dispatch::is_device(dst) {
+        return crate::cuda::flip::horizontal_flip_device(src, dst);
     }
 
     {

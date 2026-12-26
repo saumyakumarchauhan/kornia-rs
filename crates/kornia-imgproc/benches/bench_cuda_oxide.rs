@@ -19,7 +19,9 @@
 
 use std::{hint::black_box, sync::Arc, time::Instant};
 
-use cudarc::driver::{sys::CUevent_flags, CudaContext, CudaSlice, CudaStream};
+use cudarc::driver::{
+    sys::CUevent_flags, CudaContext, CudaSlice, CudaStream, DevicePtr, DevicePtrMut,
+};
 use kornia_image::{Image, ImageError, ImageSize};
 use kornia_imgproc::{
     color::{
@@ -32,7 +34,9 @@ use kornia_imgproc::{
         swizzle::{launch_bgr_from_rgb_u8, launch_rgb_from_rgba_u8},
         CudaColorError,
     },
+    flip::horizontal_flip,
 };
+use kornia_tensor::Tensor;
 
 const WARMUP: u32 = 50;
 const ROUNDS: u32 = 5;
@@ -210,6 +214,43 @@ const fn rgb_from_bgra_case(size: (usize, usize)) -> Case {
     }
 }
 
+/// GPU arm: the public op, which has no public launcher, on device images
+/// over the bench's buffers.
+fn hflip_gpu<const C: usize>(
+    stream: &Arc<CudaStream>,
+    src: &CudaSlice<u8>,
+    dst: &mut CudaSlice<u8>,
+    size: ImageSize,
+) -> Result<(), CudaColorError> {
+    let shape = [size.height, size.width, C];
+    let view = |ptr| {
+        // SAFETY: `ptr` is a buffer of the image's size that outlives the
+        // view, and a foreign tensor never frees its memory.
+        let slice = unsafe { stream.upgrade_device_ptr::<u8>(ptr, shape.iter().product()) };
+        Image::<u8, C>(Tensor::from_foreign_cudaslice(
+            slice,
+            shape,
+            stream.clone(),
+            Box::new(()),
+        ))
+    };
+    let src = view(src.device_ptr(stream).0);
+    let mut dst = view(dst.device_ptr_mut(stream).0);
+    horizontal_flip(&src, &mut dst).map_err(|e| CudaColorError::Cuda(e.to_string()))
+}
+
+/// `horizontal_flip` at `size`: `C` bytes read and `C` written per pixel.
+const fn hflip<const C: usize>(op: &'static str, size: (usize, usize)) -> Case {
+    Case {
+        op,
+        size,
+        in_ch: C,
+        bytes_per_px: 2 * C,
+        cpu: |size, input| cpu_op::<C, C>(size, input, horizontal_flip),
+        gpu: hflip_gpu::<C>,
+    }
+}
+
 const CASES: &[Case] = &[
     gray((320, 240)),
     gray((1920, 1080)),
@@ -229,6 +270,15 @@ const CASES: &[Case] = &[
     rgb_from_bgra_case((320, 240)),
     rgb_from_bgra_case((1920, 1080)),
     rgb_from_bgra_case((3840, 2160)),
+    hflip::<1>("horizontal_flip_u8_c1", (320, 240)),
+    hflip::<1>("horizontal_flip_u8_c1", (1920, 1080)),
+    hflip::<1>("horizontal_flip_u8_c1", (3840, 2160)),
+    hflip::<3>("horizontal_flip_u8_c3", (320, 240)),
+    hflip::<3>("horizontal_flip_u8_c3", (1920, 1080)),
+    hflip::<3>("horizontal_flip_u8_c3", (3840, 2160)),
+    hflip::<4>("horizontal_flip_u8_c4", (320, 240)),
+    hflip::<4>("horizontal_flip_u8_c4", (1920, 1080)),
+    hflip::<4>("horizontal_flip_u8_c4", (3840, 2160)),
 ];
 
 /// A CPU op with its images preallocated.
@@ -338,13 +388,14 @@ fn main() {
         Err(_) => "NVRTC fallback",
     };
     println!(
-        "<!-- bench_cuda_oxide  GPU: {} (sm_{major}{minor})  gray: {}  bgr: {}  colormap: {}  rgba: {}  bgra: {}  warmup={WARMUP} rounds={ROUNDS} iters={ITERS} cycles={CYCLES}  CPU threads: {} -->",
+        "<!-- bench_cuda_oxide  GPU: {} (sm_{major}{minor})  gray: {}  bgr: {}  colormap: {}  rgba: {}  bgra: {}  hflip: {}  warmup={WARMUP} rounds={ROUNDS} iters={ITERS} cycles={CYCLES}  CPU threads: {} -->",
         ctx.name().unwrap_or_default(),
         path("gray_from_rgb_u8"),
         path("bgr_from_rgb_u8"),
         path("apply_colormap_u8"),
         path("rgb_from_rgba_u8"),
         path("rgb_from_bgra_u8"),
+        path("horizontal_flip_u8_c3"),
         std::thread::available_parallelism().map_or(0, |n| n.get()),
     );
     println!();

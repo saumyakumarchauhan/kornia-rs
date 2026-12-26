@@ -15,6 +15,7 @@ One row per kernel (and arch), plus a short section. Method:
 | `rgb_from_rgba_u8` | sm_87 (Orin), PTX sm_75 | yes | 0.599 | not recorded | 0.70 median (clocks locked) |
 | `rgb_from_bgra_u8` | sm_121 (RTX Spark N1X), PTX sm_75 | yes | 0.219-0.220 | 1.83-1.94 (20 threads) | 1.005 min, 0.992 median (unlocked; 0.571 median at 1080p) |
 | `rgb_from_bgra_u8` | sm_87 (Orin), PTX sm_75 | yes | 0.599-0.600 | not recorded | 0.70 median (clocks locked) |
+| `horizontal_flip_u8_c1`, `_c3`, `_c4` | sm_89 (RTX 4050 Laptop), PTX sm_75 | yes | 0.023, 0.288, 0.384 | 1.99-2.08, 3.63-3.67, 3.61-3.65 (16 threads) | new op; vs its own NVRTC fallback 0.31, 1.036, 1.028 median (unlocked) |
 
 ## System
 
@@ -337,3 +338,23 @@ thread goes byte by byte over 4 pixels one block stride apart.
 
   At 4K (~58 MB read+write) both paths saturate DRAM bandwidth (~265 GB/s); at 1080p unlocked clocks alternate between a boosted state (~0.013 ms oxide vs ~0.017-0.019 ms NVRTC) and a base state (~0.027-0.028 ms oxide vs ~0.048 ms NVRTC), with oxide faster in both states.
 - **External GPU baselines (VPI / OpenCV CUDA / NPP):** VPI, OpenCV CUDA, and NPP were not measured.
+
+## `horizontal_flip_u8_c1`, `horizontal_flip_u8_c3` and `horizontal_flip_u8_c4`
+
+Mirrors each row, 4 px/thread on a 2-D grid. Whole words when the buffers and every row start are 4-byte aligned (always for 4 channels, else when the width is a multiple of 4), bytes otherwise. New op: the NVRTC fallback (1 px/thread) is new too, so there is no main to compare with.
+
+- **Codegen (`ptxas -v`, `sm_87`/`sm_89`):** 16, 18 and 20 registers, 0 bytes stack frame, 0 spills.
+- **Parity:** `horizontal_flip_u8_c{1,3,4}_bit_exact`, their `_nvrtc_fallback_bit_exact` twins and `horizontal_flip_u8_misaligned` pass against the CPU `horizontal_flip`.
+- **vs NPP 12.4.1 `nppiMirror_8u_C{1,3,4}R_Ctx` and the NVRTC fallback** (RTX 4050 Laptop, driver 581.57, WSL2, 2026-12-26, clocks unlocked): one program launches all three on the same buffers in rotating order, with this bench's event timing and 9 cycles. Median of the cycle minima, ms:
+
+  | Channels | Size | this kernel | NPP | NVRTC fallback |
+  |---|---|---:|---:|---:|
+  | 1 | 1920x1080 | 0.0103 | 0.0221 | 0.0218 |
+  | 1 | 3840x2160 | 0.0227 | 0.0755 | 0.0745 |
+  | 3 | 1920x1080 | 0.0129 | 0.0265 | 0.0262 |
+  | 3 | 3840x2160 | 0.2877 | 0.2781 | 0.2780 |
+  | 4 | 1920x1080 | 0.0230 | 0.0219 | 0.0298 |
+  | 4 | 3840x2160 | 0.3838 | 0.3771 | 0.3730 |
+
+  At 4K with 3 and 4 channels all three move about 170-180 GB/s, and this kernel is 2-4% slower; seven block shapes from 32x4 to 256x1 were within 1% of each other. At 1918x1080 (byte path for 1 and 3 channels) it takes 0.74, 0.89 and 1.17 of NPP's time. 320x240 is launch-bound.
+- `bench_cuda_oxide` alternates with a 16-thread CPU arm, which moves this laptop's GPU clock (spread up to 116%); its GPU times are not quoted.
